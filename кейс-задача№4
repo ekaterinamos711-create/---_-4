@@ -1,0 +1,152 @@
+unit WebModuleUnit;
+
+interface
+
+uses
+  System.SysUtils, System.Classes, Web.HTTPApp, Data.DB, FireDAC.Comp.Client,
+  FireDAC.Comp.DataSet, FireDAC.Stan.Intf, FireDAC.Stan.Option, FireDAC.Stan.Param,
+  FireDAC.DatS, FireDAC.DApt, FireDAC.Stan.Async, FireDAC.VCLUI.Wait,
+  System.JSON;
+
+type
+  TWebModule1 = class(TWebModule)
+    FDConnection1: TFDConnection;
+    procedure WebModule1ProductsAction(Sender: TObject;
+      Request: TWebRequest; Response: TWebResponse; var Handled: Boolean);
+    procedure WebModule1OrdersAction(Sender: TObject;
+      Request: TWebRequest; Response: TWebResponse; var Handled: Boolean);
+    procedure WebModuleCreate(Sender: TObject);
+  private
+    procedure GetOrderItems(OrderID: Integer; ItemsArray: TJSONArray);
+  public
+    { Public declarations }
+  end;
+
+var
+  WebModuleClass: TComponentClass = TWebModule1;
+
+implementation
+
+{$R *.dfm}
+
+procedure TWebModule1.WebModuleCreate(Sender: TObject);
+begin
+  // Регистрация маршрутов
+  AddAction('products', WebModule1ProductsAction);
+  AddAction('orders', WebModule1OrdersAction);
+end;
+
+procedure TWebModule1.GetOrderItems(OrderID: Integer; ItemsArray: TJSONArray);
+var
+  Query: TFDQuery;
+  JSONObject: TJSONObject;
+begin
+  Query := TFDQuery.Create(nil);
+  try
+    Query.Connection := FDConnection1;
+    Query.SQL.Text :=
+      'SELECT p.ProductName, oi.Quantity, oi.UnitPrice ' +
+      'FROM OrderItems oi ' +
+      'JOIN Products p ON oi.ProductID = p.ProductID ' +
+      'WHERE oi.OrderID = :order_id';
+    Query.ParamByName('order_id').AsInteger := OrderID;
+    Query.Open;
+
+    while not Query.Eof do
+    begin
+      JSONObject := TJSONObject.Create;
+      JSONObject.AddPair('product_name', Query.FieldByName('ProductName').AsString);
+      JSONObject.AddPair('quantity', TJSONNumber.Create(Query.FieldByName('Quantity').AsInteger));
+      JSONObject.AddPair('unit_price', TJSONNumber.Create(Query.FieldByName('UnitPrice').AsFloat));
+      ItemsArray.AddElement(JSONObject);
+      Query.Next;
+    end;
+  finally
+    Query.Free;
+  end;
+end;
+
+procedure TWebModule1.WebModule1ProductsAction(Sender: TObject;
+  Request: TWebRequest; Response: TWebResponse; var Handled: Boolean);
+var
+  Query: TFDQuery;
+  JSONArray: TJSONArray;
+  JSONObject: TJSONObject;
+begin
+  Query := TFDQuery.Create(nil);
+  try
+    Query.Connection := FDConnection1;
+    Query.SQL.Text := 'SELECT * FROM Products';
+    Query.Open;
+
+    JSONArray := TJSONArray.Create;
+    while not Query.Eof do
+    begin
+      JSONObject := TJSONObject.Create;
+      JSONObject.AddPair('product_id', TJSONNumber.Create(Query.FieldByName('ProductID').AsInteger));
+      JSONObject.AddPair('name', Query.FieldByName('ProductName').AsString);
+      JSONObject.AddPair('price', TJSONNumber.Create(Query.FieldByName('Price').AsFloat));
+      JSONObject.AddPair('stock', TJSONNumber.Create(Query.FieldByName('StockQuantity').AsInteger));
+      JSONObject.AddPair('category', Query.FieldByName('Category').AsString);
+      JSONArray.AddElement(JSONObject);
+      Query.Next;
+    end;
+
+    Response.ContentType := 'application/json';
+    Response.Content := JSONArray.ToString;
+    Handled := True;
+  finally
+    Query.Free;
+    JSONArray.Free;
+  end;
+end;
+
+procedure TWebModule1.WebModule1OrdersAction(Sender: TObject;
+  Request: TWebRequest; Response: TWebResponse; var Handled: Boolean);
+var
+  Query: TFDQuery;
+  JSONArray: TJSONArray;
+  JSONObject, ItemObject: TJSONObject;
+  ItemArray: TJSONArray;
+begin
+  Query := TFDQuery.Create(nil);
+  try
+    Query.Connection := FDConnection1;
+    Query.SQL.Text :=
+      'SELECT o.*, c.FirstName, c.LastName, c.Email ' +
+      'FROM Orders o ' +
+      'JOIN Customers c ON o.CustomerID = c.CustomerID';
+    Query.Open;
+
+    JSONArray := TJSONArray.Create;
+    while not Query.Eof do
+    begin
+      JSONObject := TJSONObject.Create;
+      JSONObject.AddPair('order_id', TJSONNumber.Create(Query.FieldByName('OrderID').AsInteger));
+      JSONObject.AddPair('customer_name',
+        Query.FieldByName('FirstName').AsString + ' ' + Query.FieldByName('LastName').AsString);
+      JSONObject.AddPair('email', Query.FieldByName('Email').AsString);
+      JSONObject.AddPair('order_date', Query.FieldByName('OrderDate').AsString);
+      JSONObject.AddPair('total_amount', TJSONNumber.Create(Query.FieldByName('TotalAmount').AsFloat));
+      JSONObject.AddPair('status', Query.FieldByName('Status').AsString);
+
+      // Получаем позиции заказа
+      ItemArray := TJSONArray.Create;
+      GetOrderItems(Query.FieldByName('OrderID').AsInteger, ItemArray);
+      JSONObject.AddPair('items', ItemArray);
+
+      JSONArray.AddElement(JSONObject);
+      Query.Next;
+    end;
+
+    Response.ContentType := 'application/json';
+    Response.Content := JSONArray.ToString;
+    Handled := True;
+  finally
+    Query.Free;
+    JSONArray.Free;
+  end;
+end;
+
+end.
+end;
